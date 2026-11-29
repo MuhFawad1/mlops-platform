@@ -1,0 +1,26 @@
+# Continuous-training configuration. Changes here go through code review like any
+# other release-affecting change; the effective config is logged with every run.
+model_name: credit-default
+experiment: credit-default
+seed: 7
+train_rows: 20000
+eval_rows: 5000
+segment_column: region
+
+hyperparameters:
+  max_iter: 200
+  learning_rate: 0.06
+  max_leaf_nodes: 31
+  l2_regularization: 1.0
+
+gate:
+  min_roc_auc: 0.70          # absolute floor
+  max_regression: 0.005      # allowed ROC AUC drop vs champion
+  max_brier: 0.15            # calibration
+  max_segment_auc_gap: 0.10  # parity across regions
+  max_p95_latency_ms: 50     # single-record scoring budget
+
+drift:
+  psi_warn: 0.10
+  psi_alert: 0.25
+  min_alerting_features: 2   # retrain when at least N features shift significantly
