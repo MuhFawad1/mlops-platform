@@ -1,0 +1,86 @@
+name: Release
+
+# On a version tag: build multi-arch images (one per cloud flavor), attach SBOM and
+# SLSA provenance attestations, sign them keylessly with Sigstore, publish to GHCR.
+#   cosign verify ghcr.io/muhfawad1/mlops-platform:<version> \
+#     --certificate-identity-regexp 'https://github.com/MuhFawad1/mlops-platform/' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Publish image (${{ matrix.flavor.name }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # Sigstore keyless signing
+    strategy:
+      fail-fast: false
+      matrix:
+        flavor:
+          - { name: default, cloud: "", suffix: "" }
+          - { name: aws, cloud: aws, suffix: "-aws" }
+          - { name: azure, cloud: azure, suffix: "-azure" }
+          - { name: gcp, cloud: gcp, suffix: "-gcp" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/muhfawad1/mlops-platform
+          flavor: |
+            latest=false
+            suffix=${{ matrix.flavor.suffix }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: CLOUD=${{ matrix.flavor.cloud }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          sbom: true
+          provenance: mode=max
+          cache-from: type=gha,scope=${{ matrix.flavor.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.flavor.name }}
+      - name: Sign the image digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          refs=()
+          for tag in ${TAGS}; do refs+=("${tag}@${DIGEST}"); done
+          cosign sign --yes "${refs[@]}"
+
+  github-release:
+    name: GitHub release
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Create release with generated notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --generate-notes --verify-tag --title "$TAG"
