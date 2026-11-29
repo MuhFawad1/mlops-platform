@@ -1,0 +1,109 @@
+# MLflow tracking server + model registry.
+# It is the ONLY workload with object-store access (artifacts are proxied through it),
+# so the cloud identity binding lives on this ServiceAccount alone.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mlflow
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mlflow
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mlflow
+    spec:
+      serviceAccountName: mlflow
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mlflow
+          image: mlops-platform
+          args:
+            - mlflow
+            - server
+            - --host=0.0.0.0
+            - --port=5000
+            - --backend-store-uri=$(MLFLOW_BACKEND_STORE_URI)
+            - --artifacts-destination=$(ARTIFACTS_DESTINATION)
+            - --serve-artifacts
+            # ~1.3 GiB per worker (measured); scale out with replicas, not workers.
+            - --workers=2
+            - --allowed-hosts=mlflow,mlflow:*,mlflow.ml-platform.svc*
+          env:
+            - name: MLFLOW_BACKEND_STORE_URI
+              valueFrom:
+                secretKeyRef:
+                  # Synced by External Secrets from the cloud secret manager.
+                  name: mlflow-backend
+                  key: uri
+          envFrom:
+            - configMapRef:
+                name: mlflow-config
+          ports:
+            - name: http
+              containerPort: 5000
+          # MLflow rejects unknown Host headers (DNS-rebinding protection) and the
+          # kubelet would send the pod IP, so probes present the service name.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: mlflow
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: mlflow
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 2Gi
+            limits:
+              memory: 3Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mlflow
+  labels:
+    app.kubernetes.io/name: mlflow
+spec:
+  selector:
+    app.kubernetes.io/name: mlflow
+  ports:
+    - name: http
+      port: 5000
+      targetPort: http

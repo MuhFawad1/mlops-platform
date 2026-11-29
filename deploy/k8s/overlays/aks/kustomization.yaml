@@ -1,0 +1,50 @@
+# Azure Kubernetes Service
+#  - Identity: Microsoft Entra Workload ID. A user-assigned managed identity with a
+#    federated credential for system:serviceaccount:ml-platform:mlflow; the webhook
+#    injects a projected token that DefaultAzureCredential exchanges (no keys).
+#  - Artifacts: Azure Blob Storage (wasbs://), shared-key access disabled on the account.
+#  - Tracking DB: Azure Database for PostgreSQL Flexible Server (URI from Key Vault).
+#  - Clients outside the cluster reach scoring through an internal Azure Load Balancer.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: mlflow-config
+    behavior: merge
+    literals:
+      - ARTIFACTS_DESTINATION=wasbs://mlflow@acmemlartifactsprod.blob.core.windows.net/artifacts
+
+images:
+  - name: ghcr.io/muhfawad1/mlops-platform
+    newName: ghcr.io/muhfawad1/mlops-platform
+    newTag: 0.1.0-azure
+
+patches:
+  - target:
+      kind: ServiceAccount
+      name: mlflow
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          azure.workload.identity/client-id: 00000000-0000-0000-0000-000000000000
+  - target:
+      kind: Deployment
+      name: mlflow
+    patch: |-
+      - op: add
+        path: /spec/template/metadata/labels/azure.workload.identity~1use
+        value: "true"
+  - target:
+      kind: Service
+      name: scoring
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: LoadBalancer
+      - op: add
+        path: /metadata/annotations
+        value:
+          service.beta.kubernetes.io/azure-load-balancer-internal: "true"

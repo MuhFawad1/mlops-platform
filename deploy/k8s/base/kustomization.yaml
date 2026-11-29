@@ -1,0 +1,33 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ml-platform
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: mlops-platform
+
+resources:
+  - namespace.yaml
+  - mlflow.yaml
+  - scoring.yaml
+  - networkpolicy.yaml
+  - servicemonitor.yaml
+
+configMapGenerator:
+  - name: mlflow-config
+    literals:
+      # Overridden per cloud: s3://, wasbs:// or gs://
+      - ARTIFACTS_DESTINATION=/data/artifacts
+  - name: scoring-config
+    literals:
+      - MODEL_URI=models:/credit-default@champion
+      - MLFLOW_TRACKING_URI=http://mlflow:5000
+      # "-" = stdout; the cluster log pipeline ships prediction events to object
+      # storage, where the scheduled drift job reads them.
+      - PREDICTION_LOG_PATH=-
+      - PREDICTION_LOG_SAMPLE_RATE=0.2
+
+images:
+  - name: mlops-platform
+    newName: ghcr.io/muhfawad1/mlops-platform
+    newTag: 0.1.0

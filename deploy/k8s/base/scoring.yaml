@@ -1,0 +1,136 @@
+# Online scoring API. No cloud identity: it reads the champion model through the
+# tracking server, so a compromised scoring pod cannot reach the artifact bucket.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: scoring
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: scoring
+  labels:
+    app.kubernetes.io/name: scoring
+spec:
+  replicas: 3
+  revisionHistoryLimit: 5
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: scoring
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: scoring
+      annotations:
+        # Bump to roll out a promotion or rollback: pods re-resolve @champion at start.
+        mlops-platform.io/model-revision: "1"
+    spec:
+      serviceAccountName: scoring
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: scoring
+      containers:
+        - name: scoring
+          image: mlops-platform
+          envFrom:
+            - configMapRef:
+                name: scoring-config
+          ports:
+            - name: http
+              containerPort: 8080
+          # Startup/liveness check the process; readiness checks the model. During a
+          # registry outage pods stay up but unready (no restart storm), then recover.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 12
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 250m
+              memory: 384Mi
+            limits:
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: scoring
+  labels:
+    app.kubernetes.io/name: scoring
+spec:
+  selector:
+    app.kubernetes.io/name: scoring
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: scoring
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: scoring
+  minReplicas: 3
+  maxReplicas: 20
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 65
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: scoring
+spec:
+  minAvailable: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: scoring

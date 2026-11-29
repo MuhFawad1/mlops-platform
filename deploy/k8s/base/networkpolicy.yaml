@@ -1,0 +1,47 @@
+# Default-deny ingress, then open only what each component needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: scoring-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: scoring
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        # Only namespaces explicitly labelled as scoring clients may call the API.
+        - namespaceSelector:
+            matchLabels:
+              mlops-platform.io/scoring-client: "true"
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mlflow-ingress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mlflow
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              mlops-platform.io/ml-pipelines: "true"
+      ports:
+        - port: 5000

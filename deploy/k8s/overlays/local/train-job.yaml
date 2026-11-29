@@ -1,0 +1,52 @@
+# One continuous-training run: train -> quality gate -> promote -> model card.
+# In a real cluster this runs from the CT workflow or a CronJob, and promotion
+# waits for a human approval (see .github/workflows/continuous-training.yml).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: continuous-training
+  labels:
+    app.kubernetes.io/name: continuous-training
+spec:
+  backoffLimit: 10
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: continuous-training
+    spec:
+      restartPolicy: OnFailure # retried while the tracking server starts
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pipeline
+          image: mlops-platform
+          args: ["mlops", "pipeline", "--approver", "local-demo"]
+          env:
+            - name: MLFLOW_TRACKING_URI
+              value: http://mlflow:5000
+          resources:
+            requests:
+              cpu: 500m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: reports
+              mountPath: /reports
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: reports
+          emptyDir: {}

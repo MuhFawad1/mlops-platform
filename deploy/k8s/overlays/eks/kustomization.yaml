@@ -1,0 +1,38 @@
+# Amazon EKS
+#  - Identity: EKS Pod Identity. The IAM role is associated with the "mlflow"
+#    ServiceAccount by Terraform (aws_eks_pod_identity_association), so no annotation
+#    is needed here and no static keys exist anywhere.
+#  - Artifacts: S3 (bucket policy denies non-TLS and requires SSE-KMS).
+#  - Tracking DB: Amazon RDS for PostgreSQL (URI synced from Secrets Manager).
+#  - Clients outside the cluster reach scoring through an internal NLB.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: mlflow-config
+    behavior: merge
+    literals:
+      - ARTIFACTS_DESTINATION=s3://acme-ml-artifacts-prod/mlflow
+      - AWS_REGION=us-east-1
+
+images:
+  - name: ghcr.io/muhfawad1/mlops-platform
+    newName: ghcr.io/muhfawad1/mlops-platform
+    newTag: 0.1.0-aws
+
+patches:
+  - target:
+      kind: Service
+      name: scoring
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: LoadBalancer
+      - op: add
+        path: /metadata/annotations
+        value:
+          service.beta.kubernetes.io/aws-load-balancer-type: external
+          service.beta.kubernetes.io/aws-load-balancer-scheme: internal
+          service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip

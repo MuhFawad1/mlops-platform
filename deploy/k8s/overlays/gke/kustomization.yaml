@@ -1,0 +1,43 @@
+# Google Kubernetes Engine
+#  - Identity: Workload Identity Federation for GKE. The "mlflow" Kubernetes
+#    ServiceAccount impersonates a Google service account that holds
+#    roles/storage.objectAdmin on the artifact bucket only (no JSON keys).
+#  - Artifacts: Cloud Storage (gs://), uniform bucket-level access, CMEK.
+#  - Tracking DB: Cloud SQL for PostgreSQL over private IP (URI from Secret Manager).
+#  - Clients outside the cluster reach scoring through an internal passthrough NLB.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+
+configMapGenerator:
+  - name: mlflow-config
+    behavior: merge
+    literals:
+      - ARTIFACTS_DESTINATION=gs://acme-ml-artifacts-prod/mlflow
+
+images:
+  - name: ghcr.io/muhfawad1/mlops-platform
+    newName: ghcr.io/muhfawad1/mlops-platform
+    newTag: 0.1.0-gcp
+
+patches:
+  - target:
+      kind: ServiceAccount
+      name: mlflow
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          iam.gke.io/gcp-service-account: mlflow@acme-ml-prod.iam.gserviceaccount.com
+  - target:
+      kind: Service
+      name: scoring
+    patch: |-
+      - op: replace
+        path: /spec/type
+        value: LoadBalancer
+      - op: add
+        path: /metadata/annotations
+        value:
+          networking.gke.io/load-balancer-type: Internal

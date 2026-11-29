@@ -1,0 +1,71 @@
+# Local cluster (OrbStack, kind, Docker Desktop): the same base manifests, with
+# SQLite + emptyDir standing in for managed PostgreSQL and object storage, and a
+# one-shot continuous-training Job. Uses the locally built image (no registry).
+#   docker compose build && kubectl apply -k deploy/k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ml-platform
+resources:
+  - ../../base
+  - train-job.yaml
+
+secretGenerator:
+  - name: mlflow-backend
+    namespace: ml-platform
+    literals:
+      - uri=sqlite:////data/mlflow.db
+
+images:
+  - name: ghcr.io/muhfawad1/mlops-platform
+    newName: mlops-platform
+    newTag: local
+  - name: mlops-platform # the Job defined in this overlay
+    newTag: local
+
+patches:
+  - target:
+      kind: Deployment
+      name: mlflow
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 1
+      - op: add
+        path: /spec/template/spec/volumes/-
+        value:
+          name: data
+          emptyDir: {}
+      - op: add
+        path: /spec/template/spec/containers/0/volumeMounts/-
+        value:
+          name: data
+          mountPath: /data
+  - target:
+      kind: Deployment
+      name: scoring
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 2
+  - target:
+      kind: HorizontalPodAutoscaler
+      name: scoring
+    patch: |-
+      - op: replace
+        path: /spec/minReplicas
+        value: 2
+  - target:
+      kind: PodDisruptionBudget
+      name: scoring
+    patch: |-
+      - op: replace
+        path: /spec/minAvailable
+        value: 1
+  # No Prometheus Operator CRDs on a bare local cluster.
+  - patch: |-
+      $patch: delete
+      apiVersion: monitoring.coreos.com/v1
+      kind: ServiceMonitor
+      metadata:
+        name: scoring
+        namespace: ml-platform
